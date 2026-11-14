@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>RescuED — Adaptive Emergency Dispatch</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: #0a0907;
+      --card-bg: #12100d;
+      --card-inner: #1a1713;
+      --border: #383024;
+      --border-light: #524736;
+      --text: #f5f0e6;
+      --text-heading: #faede0;
+      --beige: #ebdcc9;
+      --beige-dark: #caa780;
+      --muted: #a69883;
+      --orange: #ff7700;
+      --orange-bright: #ff8c1a;
+      --orange-hover: #ffa033;
+      --orange-glow: rgba(255, 119, 0, 0.4);
+      --red: #ef4444;
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); display: grid; grid-template-columns: 340px 1fr 360px; height: 100vh; overflow: hidden; }
+    
+    /* Panels */
+    .sidebar { background: var(--panel); border-right: 1px solid var(--border); padding: 18px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+    .sidebar.right { border-right: none; border-left: 1px solid var(--border); }
+    h1 { font-size: 1.25rem; display: flex; align-items: center; gap: 8px; color: var(--text-heading); }
+    .badge { font-size: 0.72rem; padding: 3px 8px; border-radius: 99px; background: var(--card-inner); color: var(--orange); border: 1px solid var(--orange); font-weight: 600; }
+    h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--beige-dark); margin-bottom: 8px; font-weight: 700; }
+    
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .row { display: flex; gap: 8px; margin-bottom: 8px; }
+    
+    /* Form inputs */
+    input, select {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card-inner);
+      color: var(--text);
+      font-size: 0.85rem;
+      transition: all 0.15s ease;
+    }
+    input::placeholder { color: #827563; }
+    input:focus {
+      outline: none;
+      border-color: var(--orange);
+      box-shadow: 0 0 10px var(--orange-glow);
+    }
+    select {
+      cursor: pointer;
+      border-color: var(--orange);
+      font-weight: 600;
+    }
+    select:hover {
+      border-color: var(--orange-bright);
+      box-shadow: 0 0 8px var(--orange-glow);
+    }
+    select:focus {
+      outline: none;
+      border-color: var(--orange-bright);
+      box-shadow: 0 0 12px var(--orange-glow);
+    }
+
+    /* Clickable Buttons (Vibrant Orange) */
+    button {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--orange);
+      background: var(--orange);
+      color: #000000;
+      font-weight: 700;
+      font-size: 0.88rem;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: all 0.15s ease-in-out;
+      box-shadow: 0 2px 8px rgba(255, 119, 0, 0.3);
+    }
+    button:hover {
+      background: var(--orange-hover);
+      border-color: var(--orange-hover);
+      box-shadow: 0 0 16px var(--orange-glow);
+      transform: translateY(-1px);
+    }
+    button:active {
+      transform: translateY(1px);
+      box-shadow: 0 1px 3px rgba(255, 119, 0, 0.4);
+    }
+    button.btn-green, button.btn-amber, button.btn-red {
+      background: var(--orange);
+      color: #000000;
+      border-color: var(--orange);
+    }
+    button.btn-green:hover, button.btn-amber:hover, button.btn-red:hover {
+      background: var(--orange-hover);
+      border-color: var(--orange-hover);
+    }
+
+    /* Call Queue & Route Items */
+    .list { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+    .item {
+      background: var(--card-inner);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--orange);
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-size: 0.82rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--text);
+      transition: all 0.15s ease;
+    }
+    .item:hover {
+      background: #231e18;
+      border-color: var(--border-light);
+    }
+    .item.crit { border-left-color: var(--red); }
+    .item.done { border-left-color: var(--muted); opacity: 0.6; }
+
+    /* Map Canvas Area */
+    .main { display: flex; flex-direction: column; position: relative; background: #000000; }
+    .topbar { padding: 12px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: rgba(10, 9, 7, 0.95); }
+    canvas { flex: 1; width: 100%; height: 100%; cursor: pointer; background: #000000; }
+    .legend { display: flex; gap: 16px; font-size: 0.8rem; color: var(--beige-dark); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #000000; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--orange); }
+  </style>
+</head>
+<body>
+
+  <!-- LEFT SIDEBAR: CALL QUEUE & CONTROLS -->
+  <div class="sidebar">
+    <h1>🚑 RescuED <span id="syncBadge" class="badge">Checking DB...</span></h1>
+
+    <div class="card">
+      <h2>1. Add Emergency Call</h2>
+      <div class="row">
+        <input type="text" id="callerName" placeholder="Caller Name (e.g. Vikram_Burn)">
+      </div>
+      <div class="row">
+        <input type="number" id="callerNode" placeholder="Node (1-16)" min="1" max="16" value="1">
+        <input type="number" id="callerSev" placeholder="Severity (1-10)" min="1" max="10" value="8">
+      </div>
+      <button onclick="addCall()">+ Queue Emergency Call</button>
+    </div>
+
+    <div class="card">
+      <h2>2. Dispatch & Algorithm</h2>
+      <div class="row">
+        <button class="btn-green" onclick="dispatchNext()">⚡ Dispatch Highest Priority</button>
+      </div>
+      <div class="row">
+        <select id="algoSelect" onchange="recalculateCurrent()">
+          <option value="A*">Algorithm: A* Search (Euclidean Heuristic)</option>
+          <option value="BF">Algorithm: Bellman-Ford</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1; display:flex; flex-direction:column;">
+      <h2>Pending Call Queue (Max-Heap)</h2>
+      <div id="callList" class="list"></div>
+    </div>
+  </div>
+
+  <!-- CENTER: INTERACTIVE GRAPH CANVAS -->
+  <div class="main">
+    <div class="topbar">
+      <div class="legend">
+        <span><i class="dot" style="background:#d6c8b4; border:1px solid #ebdcc9;"></i>Junction Node (Beige)</span>
+        <span><i class="dot" style="background:#ef4444;"></i>Hospital [H]</span>
+        <span><i class="dot" style="background:#ff7700;"></i>Active Optimal Route (Orange)</span>
+        <span><i class="dot" style="background:#caa780;"></i>Alternative Route</span>
+      </div>
+      <div style="font-size:0.82rem; color:var(--orange); font-weight:700;">💡 Tip: Click any road pill on map to Block / Unblock it!</div>
+    </div>
+    <canvas id="mapCanvas"></canvas>
+  </div>
+
+  <!-- RIGHT SIDEBAR: ADAPTIVE REROUTING & SQL LOG -->
+  <div class="sidebar right">
+    <div class="card">
+      <h2>Mid-Route Difficulty / Closure (Option 8)</h2>
+      <div class="row">
+        <input type="number" id="currNode" placeholder="Ambulance at Node" min="1" max="16" value="2">
+        <input type="number" id="nextNode" placeholder="Next Node Ahead" min="1" max="16" value="5">
+      </div>
+      <div class="row">
+        <input type="number" id="diffLevel" placeholder="0 = Block, 1-10 = +Delay Min" min="0" max="30" value="0">
+      </div>
+      <button class="btn-amber" onclick="triggerMidRoute()">🚨 Report & Adaptive Reroute</button>
+    </div>
+
+    <div class="card">
+      <h2>Active Dispatch Telemetry</h2>
+      <div id="activeStatus" style="font-size:0.85rem; line-height:1.5; color:var(--muted);">
+        No active ambulance dispatched yet.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Ambulance Fleet (`ambulances`)</h2>
+      <div id="ambulanceList" class="list" style="max-height:130px;"></div>
+    </div>
+
+    <div class="card" style="flex:1; display:flex; flex-direction:column;">
+      <h2>SQL Saved Routes (`saved_routes`)</h2>
+      <div id="routeList" class="list" style="max-height:100%;"></div>
+    </div>
+  </div>
+
+<script>
+// Initial Exact Data from your rescued.db & schema.sql
+let state = {
+  nodes: [
+    {id:1, type:'junction', x:0, y:0}, {id:2, type:'junction', x:2, y:1},
+    {id:3, type:'junction', x:4, y:0}, {id:4, type:'junction', x:2, y:3},
+    {id:5, type:'junction', x:5, y:2}, {id:6, type:'junction', x:7, y:0},
+    {id:7, type:'junction', x:6, y:4}, {id:8, type:'hospital', x:9, y:2},
+    {id:9, type:'junction', x:4, y:6}, {id:10, type:'hospital', x:8, y:6},
+    {id:11, type:'junction', x:1, y:5}, {id:12, type:'junction', x:3, y:8},
+    {id:13, type:'hospital', x:6, y:8}, {id:14, type:'junction', x:11, y:4},
+    {id:15, type:'junction', x:11, y:1}, {id:16, type:'junction', x:8, y:8}
+  ],
+  roads: [
+    {u:1,v:2,travel_time:3,is_blocked:0}, {u:1,v:3,travel_time:3,is_blocked:0},
+    {u:2,v:3,travel_time:2,is_blocked:0}, {u:2,v:4,travel_time:3,is_blocked:0},
+    {u:2,v:5,travel_time:4,is_blocked:0}, {u:3,v:5,travel_time:3,is_blocked:0},
+    {u:3,v:6,travel_time:4,is_blocked:0}, {u:4,v:5,travel_time:3,is_blocked:0},
+    {u:4,v:7,travel_time:4,is_blocked:0}, {u:4,v:9,travel_time:4,is_blocked:0},
+    {u:5,v:6,travel_time:3,is_blocked:0}, {u:5,v:7,travel_time:3,is_blocked:0},
+    {u:5,v:8,travel_time:4,is_blocked:0}, {u:6,v:8,travel_time:4,is_blocked:0},
+    {u:7,v:8,travel_time:5,is_blocked:0}, {u:7,v:10,travel_time:3,is_blocked:0},
+    {u:9,v:10,travel_time:4,is_blocked:0}, {u:4,v:11,travel_time:3,is_blocked:0},
+    {u:9,v:11,travel_time:3,is_blocked:0}, {u:9,v:12,travel_time:3,is_blocked:0},
+    {u:11,v:12,travel_time:4,is_blocked:0}, {u:12,v:13,travel_time:3,is_blocked:0},
+    {u:7,v:13,travel_time:4,is_blocked:0}, {u:10,v:13,travel_time:3,is_blocked:0},
+    {u:7,v:14,travel_time:5,is_blocked:0}, {u:8,v:14,travel_time:3,is_blocked:0},
+    {u:10,v:14,travel_time:3,is_blocked:0}, {u:6,v:15,travel_time:4,is_blocked:0},
+    {u:8,v:15,travel_time:3,is_blocked:0}, {u:10,v:16,travel_time:2,is_blocked:0},
+    {u:13,v:16,travel_time:2,is_blocked:0}, {u:14,v:16,travel_time:4,is_blocked:0}
+  ],
+  ambulances: [
+    {id:1, callsign:'EMS-101 (Alpha)', current_node:8, status:'available', type:'ALS'},
+    {id:2, callsign:'EMS-102 (Bravo)', current_node:10, status:'available', type:'BLS'},
+    {id:3, callsign:'EMS-103 (Charlie)', current_node:13, status:'available', type:'ALS'},
+    {id:4, callsign:'EMS-104 (Delta)', current_node:5, status:'available', type:'ALS'},
+    {id:5, callsign:'EMS-105 (Echo)', current_node:2, status:'available', type:'BLS'}
+  ],
+  calls: [
+    {id:2, caller:'Priya_Cardiac', node:2, severity:10, status:'dispatched'},
+    {id:1, caller:'Rohan_Accident', node:1, severity:9, status:'pending'},
+    {id:3, caller:'Amit_Fracture', node:4, severity:5, status:'pending'},
+    {id:4, caller:'nikshey', node:2, severity:5, status:'pending'}
+  ],
+  routes: [
+    {id:3, call_id:2, start_node:2, hospital_node:8, path_str:'2 -> 4 -> 5 -> 8', total_time:10, route_type:'Alternative_2'},
+    {id:2, call_id:2, start_node:2, hospital_node:8, path_str:'2 -> 3 -> 5 -> 8', total_time:9, route_type:'Alternative_1'},
+    {id:1, call_id:2, start_node:2, hospital_node:8, path_str:'2 -> 5 -> 8', total_time:8, route_type:'Primary_Best'}
+  ],
+  active: { valid: true, callId: 2, caller: 'Priya_Cardiac', currentPos: 2, destHosp: 8, path: [2,5,8], altPath: [2,3,5,8], time: 8 }
+};
+
+let usePhpBackend = false;
+
+// Check if api.php is running
+async function syncWithDB() {
+  try {
+    const res = await fetch('api.php?action=state');
+    const data = await res.json();
+    if (data.nodes) {
+      usePhpBackend = true;
+      document.getElementById('syncBadge').innerText = 'Live SQLite Connected';
+      document.getElementById('syncBadge').style.color = '#ff7700';
+      document.getElementById('syncBadge').style.borderColor = '#ff7700';
+      state.nodes = data.nodes.map(n => ({...n, id:+n.id, x:+n.x, y:+n.y}));
+      state.roads = data.roads.map(r => ({...r, u:+r.u, v:+r.v, travel_time:+r.travel_time, is_blocked:+r.is_blocked}));
+      state.calls = data.calls.map(c => ({...c, id:+c.id, node:+c.node, severity:+c.severity}));
+      state.routes = data.routes;
+      if (data.ambulances) state.ambulances = data.ambulances;
+      renderAll();
+    }
+  } catch (e) {
+    document.getElementById('syncBadge').innerText = 'Standalone Sim Mode';
+    renderAll();
+  }
+}
+
+// Shortest Path Engine (Mirrors main.cpp)
+function findShortestPath(srcNode, ignoreEdge = null) {
+  const adj = {};
+  const hospitals = new Set();
+  state.nodes.forEach(n => { adj[n.id] = []; if (n.type === 'hospital') hospitals.add(n.id); });
+  state.roads.forEach(r => {
+    if (r.is_blocked) return;
+    if (ignoreEdge && ((r.u === ignoreEdge[0] && r.v === ignoreEdge[1]) || (r.u === ignoreEdge[1] && r.v === ignoreEdge[0]))) return;
+    adj[r.u].push({v: r.v, w: r.travel_time});
+    adj[r.v].push({v: r.u, w: r.travel_time});
+  });
+
+  const dist = {}, parent = {};
+  state.nodes.forEach(n => { dist[n.id] = Infinity; parent[n.id] = -1; });
+  dist[srcNode] = 0;
+
+  for (let i = 1; i < state.nodes.length; i++) {
+    for (const u of Object.keys(adj)) {
+      if (dist[u] === Infinity) continue;
+      for (const e of adj[u]) {
+        if (dist[u] + e.w < dist[e.v]) {
+          dist[e.v] = dist[u] + e.w;
+          parent[e.v] = +u;
+        }
+      }
+    }
+  }
+
+  let bestHosp = -1, bestTime = Infinity;
+  hospitals.forEach(h => { if (dist[h] < bestTime) { bestTime = dist[h]; bestHosp = h; } });
+  if (bestHosp === -1) return null;
+
+  const path = [];
+  for (let curr = bestHosp; curr !== -1; curr = parent[curr]) path.push(curr);
+  path.reverse();
+  return { hosp: bestHosp, time: bestTime, path };
+}
+
+function dispatchNext() {
+  const pending = state.calls.filter(c => c.status === 'pending')
+    .sort((a,b) => b.severity !== a.severity ? b.severity - a.severity : a.id - b.id);
+  if (!pending.length) return alert('No pending calls in queue!');
+
+  const call = pending[0];
+  const res = findShortestPath(call.node);
+  if (!res) return alert(`No hospital reachable from Node ${call.node}!`);
+
+  call.status = 'dispatched';
+  const alt = res.path.length >= 2 ? findShortestPath(call.node, [res.path[0], res.path[1]]) : null;
+
+  state.active = {
+    valid: true, callId: call.id, caller: call.caller,
+    currentPos: call.node, destHosp: res.hosp,
+    path: res.path, altPath: alt ? alt.path : [], time: res.time
+  };
+
+  if ( alt ) {
+    state.routes.unshift({ id: state.routes.length+1, call_id: call.id, start_node: call.node, hospital_node: alt.hosp, path_str: alt.path.join(' -> '), total_time: alt.time, route_type: 'Alternative_1' });
+  }
+  state.routes.unshift({ id: state.routes.length+1, call_id: call.id, start_node: call.node, hospital_node: res.hosp, path_str: res.path.join(' -> '), total_time: res.time, route_type: 'Primary_Best' });
+
+  document.getElementById('currNode').value = call.node;
+  if (res.path.length > 1) document.getElementById('nextNode').value = res.path[1];
+  renderAll();
+}
+
+function recalculateCurrent(reason = 'Map_Change') {
+  if (!state.active.valid) return renderAll();
+  const res = findShortestPath(state.active.currentPos);
+  if (!res) {
+    state.active.path = [];
+    document.getElementById('activeStatus').innerHTML = `<span style="color:var(--red)">🚨 ALERT: No hospital reachable from Node ${state.active.currentPos}!</span>`;
+    return renderAll();
+  }
+  const changed = res.path.join() !== state.active.path.join();
+  const alt = res.path.length >= 2 ? findShortestPath(state.active.currentPos, [res.path[0], res.path[1]]) : null;
+  state.active.path = res.path;
+  state.active.altPath = alt ? alt.path : [];
+  state.active.time = res.time;
+  state.active.destHosp = res.hosp;
+
+  if (changed) {
+    state.routes.unshift({
+      id: state.routes.length+1, call_id: state.active.callId,
+      start_node: state.active.currentPos, hospital_node: res.hosp,
+      path_str: res.path.join(' -> '), total_time: res.time,
+      route_type: 'Adaptive_' + reason
+    });
+  }
+  renderAll();
+}
+
+async function addCall() {
+  const caller = document.getElementById('callerName').value.trim() || 'Emergency_Caller';
+  const node = +document.getElementById('callerNode').value;
+  const severity = +document.getElementById('callerSev').value;
+  if (node < 1 || node > 10 || severity < 1 || severity > 10) return alert('Node & Severity must be 1-10');
+
+  if (usePhpBackend) {
+    await fetch('api.php?action=add_call', { method:'POST', body: JSON.stringify({caller, node, severity}) });
+    return syncWithDB();
+  }
+  state.calls.push({ id: state.calls.length+1, caller, node, severity, status:'pending' });
+  document.getElementById('callerName').value = '';
+  renderAll();
+}
+
+async function triggerMidRoute() {
+  const u = +document.getElementById('currNode').value;
+  const v = +document.getElementById('nextNode').value;
+  const diff = +document.getElementById('diffLevel').value;
+
+  const road = state.roads.find(r => (r.u===u && r.v===v) || (r.u===v && r.v===u));
+  if (!road) return alert(`Road ${u}-${v} does not exist on map!`);
+
+  state.active.currentPos = u;
+  if (diff <= 0) {
+    road.is_blocked = 1;
+    if (usePhpBackend) await fetch('api.php?action=toggle_road', { method:'POST', body: JSON.stringify({u, v, blocked:1}) });
+  } else {
+    road.travel_time += diff;
+    if (usePhpBackend) await fetch('api.php?action=update_time', { method:'POST', body: JSON.stringify({u, v, travel_time: road.travel_time}) });
+  }
+  recalculateCurrent(`MidRoute_Node_${u}`);
+}
+
+// Canvas Rendering & Click-to-Block Road
+const canvas = document.getElementById('mapCanvas');
+const ctx = canvas.getContext('2d');
+
+function getScreenCoords(node) {
+  const pad = 65;
+  const w = canvas.width - pad * 2;
+  const h = canvas.height - pad * 2;
+  const maxX = Math.max(...state.nodes.map(n => n.x), 11.0);
+  const maxY = Math.max(...state.nodes.map(n => n.y), 8.0);
+  return {
+    x: pad + (node.x / maxX) * w,
+    y: canvas.height - (pad + (node.y / maxY) * h)
+  };
+}
+
+canvas.addEventListener('click', async (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+
+  for (const r of state.roads) {
+    const n1 = getScreenCoords(state.nodes.find(n => n.id === r.u));
+    const n2 = getScreenCoords(state.nodes.find(n => n.id === r.v));
+    const midX = (n1.x + n2.x)/2, midY = (n1.y + n2.y)/2;
+    if (Math.hypot(mx - midX, my - midY) < 22) {
+      r.is_blocked = r.is_blocked ? 0 : 1;
+      if (usePhpBackend) {
+        await fetch('api.php?action=toggle_road', { method:'POST', body: JSON.stringify({u:r.u, v:r.v, blocked:r.is_blocked}) });
+        syncWithDB();
+      } else {
+        recalculateCurrent(`Road_${r.u}_${r.v}`);
+      }
+      break;
+    }
+  }
+});
+
+function isEdgeInPath(u, v, path) {
+  if (!path || path.length < 2) return false;
+  for (let i = 0; i < path.length - 1; i++) {
+    if ((path[i]===u && path[i+1]===v) || (path[i]===v && path[i+1]===u)) return true;
+  }
+  return false;
+}
+
+function drawMap() {
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Draw Roads
+  state.roads.forEach(r => {
+    const n1 = getScreenCoords(state.nodes.find(n => n.id === r.u));
+    const n2 = getScreenCoords(state.nodes.find(n => n.id === r.v));
+    const onPrimary = isEdgeInPath(r.u, r.v, state.active.path);
+    const onAlt = isEdgeInPath(r.u, r.v, state.active.altPath);
+
+    ctx.beginPath();
+    ctx.moveTo(n1.x, n1.y);
+    ctx.lineTo(n2.x, n2.y);
+
+    if (r.is_blocked) {
+      ctx.strokeStyle = '#ef4444';
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 3;
+    } else if (onPrimary) {
+      ctx.strokeStyle = '#ff7700'; // Vibrant Orange for Active Route
+      ctx.setLineDash([]);
+      ctx.lineWidth = 5;
+    } else if (onAlt) {
+      ctx.strokeStyle = '#caa780'; // Warm Beige for Backup Route
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 3;
+    } else {
+      ctx.strokeStyle = '#383024'; // Dark Warm Beige for base network
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2.5;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Weight pill (Clickable option: styled with vibrant orange)
+    const midX = (n1.x + n2.x)/2, midY = (n1.y + n2.y)/2;
+    ctx.fillStyle = r.is_blocked ? '#3b1215' : '#14120e';
+    ctx.beginPath();
+    ctx.arc(midX, midY, 13, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = r.is_blocked ? '#ef4444' : '#ff7700';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = r.is_blocked ? '#fca5a5' : '#ff8c1a';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(r.is_blocked ? '✖' : r.travel_time + 'm', midX, midY);
+  });
+
+  // Draw Nodes
+  state.nodes.forEach(n => {
+    const pos = getScreenCoords(n);
+    const isHosp = n.type === 'hospital';
+    const isAmb = state.active.valid && state.active.currentPos === n.id;
+
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, isHosp ? 22 : 18, 0, Math.PI * 2);
+    ctx.fillStyle = isHosp ? '#991b1b' : (isAmb ? '#ff7700' : '#14120e');
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = isHosp ? '#ef4444' : (isAmb ? '#ffa033' : '#d6c8b4');
+    ctx.stroke();
+
+    ctx.fillStyle = isAmb ? '#000000' : '#f5f0e6';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isHosp ? `${n.id}[H]` : n.id, pos.x, pos.y);
+  });
+}
+
+function renderAll() {
+  drawMap();
+
+  // Render Call Queue
+  const callEl = document.getElementById('callList');
+  const sortedCalls = [...state.calls].sort((a,b) => {
+    if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+    return b.severity - a.severity;
+  });
+  callEl.innerHTML = sortedCalls.map(c => `
+    <div class="item ${c.severity >= 8 ? 'crit' : ''} ${c.status === 'dispatched' ? 'done' : ''}">
+      <div>
+        <strong>#${c.id} ${c.caller}</strong> (Node ${c.node})<br>
+        <span style="color:var(--muted)">Severity: ${c.severity}/10</span>
+      </div>
+      <span class="badge" style="${c.status === 'pending' ? 'color:#ff7700; border-color:#ff7700;' : 'color:var(--muted); border-color:var(--border);'}">${c.status}</span>
+    </div>
+  `).join('');
+
+  // Active Telemetry
+  const act = state.active;
+  const algo = document.getElementById('algoSelect').value;
+  if (act.valid && act.path.length) {
+    document.getElementById('activeStatus').innerHTML = `
+      <div><strong>Call #${act.callId}:</strong> ${act.caller}</div>
+      <div><strong>Current Node:</strong> Node ${act.currentPos} ➔ <strong>Hosp ${act.destHosp}</strong></div>
+      <div style="color:var(--orange); font-weight:bold;">Primary (${algo}): ${act.path.join(' → ')} (${act.time} min)</div>
+      ${act.altPath.length ? `<div style="color:var(--beige-dark);">Backup: ${act.altPath.join(' → ')}</div>` : ''}
+    `;
+  }
+
+  // Render Ambulance Fleet
+  const ambEl = document.getElementById('ambulanceList');
+  if (ambEl && state.ambulances) {
+    ambEl.innerHTML = state.ambulances.map(a => `
+      <div class="item">
+        <div>
+          <strong>${a.callsign}</strong> [${a.type}]<br>
+          <span style="color:var(--muted)">Station: Node ${a.current_node}</span>
+        </div>
+        <span class="badge" style="${a.status === 'available' ? 'color:#ff7700; border-color:#ff7700;' : 'color:#ef4444; border-color:#ef4444;'}">${a.status}</span>
+      </div>
+    `).join('');
+  }
+
+  // Render Saved Routes
+  document.getElementById('routeList').innerHTML = state.routes.slice(0, 15).map(r => `
+    <div class="item" style="border-left-color: ${r.route_type.includes('Adaptive') ? '#ef4444' : (r.route_type.includes('Primary') ? 'var(--orange)' : 'var(--beige-dark)')}">
+      <div>
+        <strong>[${r.route_type}]</strong> Call #${r.call_id}<br>
+        <span style="color:var(--text);">${r.path_str}</span> <span style="color:var(--orange); font-weight:bold;">(${r.total_time} min)</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+window.addEventListener('resize', drawMap);
+syncWithDB();
+setInterval(() => { if (usePhpBackend) syncWithDB(); }, 2500);
+</script>
+</body>
+</html>
