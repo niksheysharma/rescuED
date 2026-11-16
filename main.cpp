@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <cstdio>
+#include <iomanip>
 #include <sqlite3.h>
 
 using namespace std;
@@ -55,16 +56,17 @@ struct CallCompare {
 
 typedef priority_queue<Call, vector<Call>, CallCompare> CallQueue;
 
-// ---------- 5.1b Ambulance Fleet Table ----------
+// ---------- 5.1b Ambulance Fleet Module ----------
 struct Ambulance {
     int id;
     string callsign;
     int currentNode;
-    string status; // "available", "dispatched", "maintenance"
-    string type;   // "ALS", "BLS"
+    string status;       // "idle", "dispatched", "returning"
+    int assignedCallId;  // 0 if none
+    string type;         // "ALS", "BLS"
 };
 
-// ---------- 5.2 Graph ----------
+// ---------- 5.2 Graph Engine ----------
 struct BlockedRoad {
     int u, v, w;
 };
@@ -156,22 +158,44 @@ void ensureRouteTable() {
         "  hospital_node INTEGER,"
         "  path_str TEXT,"
         "  total_time INTEGER,"
-        "  route_type TEXT"
+        "  route_type TEXT,"
+        "  FOREIGN KEY (call_id) REFERENCES calls(id)"
         ");";
     execSQL(sql);
 }
 
-// 5th Table: Ambulance Fleet table
+// 5th Table: Ambulance Fleet table with multi-dispatch state
 void ensureAmbulanceTable() {
     const char* sql =
         "CREATE TABLE IF NOT EXISTS ambulances ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "  callsign TEXT NOT NULL,"
         "  current_node INTEGER NOT NULL,"
-        "  status TEXT NOT NULL DEFAULT 'available',"
-        "  type TEXT NOT NULL DEFAULT 'ALS'"
+        "  status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle', 'dispatched', 'returning')),"
+        "  assigned_call_id INTEGER DEFAULT NULL,"
+        "  type TEXT NOT NULL DEFAULT 'ALS',"
+        "  FOREIGN KEY (current_node) REFERENCES nodes(id),"
+        "  FOREIGN KEY (assigned_call_id) REFERENCES calls(id)"
         ");";
     execSQL(sql);
+
+    // Schema migration check: ensure assigned_call_id column exists
+    sqlite3_stmt* checkCol = nullptr;
+    bool hasAssignedCallCol = false;
+    if (sqlite3_prepare_v2(db, "PRAGMA table_info(ambulances)", -1, &checkCol, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(checkCol) == SQLITE_ROW) {
+            const unsigned char* colName = sqlite3_column_text(checkCol, 1);
+            if (colName && string((const char*)colName) == "assigned_call_id") {
+                hasAssignedCallCol = true;
+                break;
+            }
+        }
+    }
+    sqlite3_finalize(checkCol);
+
+    if (!hasAssignedCallCol) {
+        execSQL("ALTER TABLE ambulances ADD COLUMN assigned_call_id INTEGER DEFAULT NULL;");
+    }
 
     sqlite3_stmt* checkSt = nullptr;
     int count = 0;
@@ -182,17 +206,17 @@ void ensureAmbulanceTable() {
 
     if (count == 0) {
         const char* seedSql =
-            "INSERT INTO ambulances (callsign, current_node, status, type) VALUES "
-            "('EMS-101 (Alpha)', 8, 'available', 'ALS'),"
-            "('EMS-102 (Bravo)', 10, 'available', 'BLS'),"
-            "('EMS-103 (Charlie)', 13, 'available', 'ALS'),"
-            "('EMS-104 (Delta)', 5, 'available', 'ALS'),"
-            "('EMS-105 (Echo)', 2, 'available', 'BLS');";
+            "INSERT INTO ambulances (callsign, current_node, status, assigned_call_id, type) VALUES "
+            "('EMS-101 (Alpha)', 8, 'idle', NULL, 'ALS'),"
+            "('EMS-102 (Bravo)', 10, 'idle', NULL, 'BLS'),"
+            "('EMS-103 (Charlie)', 13, 'idle', NULL, 'ALS'),"
+            "('EMS-104 (Delta)', 5, 'idle', NULL, 'ALS'),"
+            "('EMS-105 (Echo)', 2, 'idle', NULL, 'BLS');";
         execSQL(seedSql);
     }
 }
 
-// Ensure 5-6 more nodes (Nodes 11 to 16) and roads are populated
+// Ensure 5-6 extended nodes (Nodes 11 to 16) and roads are populated
 void ensureExtendedNodesAndRoads() {
     sqlite3_stmt* st = nullptr;
     bool hasNode11 = false;
@@ -290,7 +314,8 @@ void showSavedRoutesFromDB() {
 vector<Ambulance> loadAmbulancesFromDB() {
     vector<Ambulance> list;
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, "SELECT id, callsign, current_node, status, type FROM ambulances ORDER BY id ASC", -1, &st, nullptr) == SQLITE_OK) {
+    const char* sql = "SELECT id, callsign, current_node, status, assigned_call_id, type FROM ambulances ORDER BY id ASC";
+    if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK) {
         while (sqlite3_step(st) == SQLITE_ROW) {
             Ambulance a;
             a.id = sqlite3_column_int(st, 0);
@@ -298,8 +323,9 @@ vector<Ambulance> loadAmbulancesFromDB() {
             a.callsign = cs ? (const char*)cs : "";
             a.currentNode = sqlite3_column_int(st, 2);
             const unsigned char* stat = sqlite3_column_text(st, 3);
-            a.status = stat ? (const char*)stat : "available";
-            const unsigned char* tp = sqlite3_column_text(st, 4);
+            a.status = stat ? (const char*)stat : "idle";
+            a.assignedCallId = (sqlite3_column_type(st, 4) != SQLITE_NULL) ? sqlite3_column_int(st, 4) : 0;
+            const unsigned char* tp = sqlite3_column_text(st, 5);
             a.type = tp ? (const char*)tp : "ALS";
             list.push_back(a);
         }
@@ -315,27 +341,33 @@ void showAmbulancesFromDB() {
         cout << "  No ambulances recorded in fleet table.\n";
         return;
     }
-    cout << "  ID | Callsign           | Stationed Node | Status      | Type\n";
-    cout << "  ---+--------------------+----------------+-------------+-----\n";
+    cout << "  ID | Callsign           | Stationed Node | Status      | Assigned Call | Type\n";
+    cout << "  ---+--------------------+----------------+-------------+---------------+-----\n";
     for (const auto& a : list) {
-        printf("  %-2d | %-18s | Node %-9d | %-11s | %s\n",
-               a.id, a.callsign.c_str(), a.currentNode, a.status.c_str(), a.type.c_str());
+        string callStr = (a.assignedCallId > 0) ? ("#" + to_string(a.assignedCallId)) : "--";
+        printf("  %-2d | %-18s | Node %-9d | %-11s | %-13s | %s\n",
+               a.id, a.callsign.c_str(), a.currentNode, a.status.c_str(), callStr.c_str(), a.type.c_str());
     }
 }
 
-bool updateAmbulanceStatus(int ambId, const string& newStatus, int newNode = -1) {
+bool updateAmbulanceStatus(int ambId, const string& newStatus, int newNode = -1, int assignedCall = -2) {
     sqlite3_stmt* st = nullptr;
-    string sql = (newNode != -1)
-        ? "UPDATE ambulances SET status = ?1, current_node = ?2 WHERE id = ?3"
-        : "UPDATE ambulances SET status = ?1 WHERE id = ?2";
+    string sql = "UPDATE ambulances SET status = ?1";
+    int paramIdx = 2;
+    if (newNode != -1) sql += ", current_node = ?" + to_string(paramIdx++);
+    if (assignedCall != -2) {
+        if (assignedCall <= 0) sql += ", assigned_call_id = NULL";
+        else sql += ", assigned_call_id = ?" + to_string(paramIdx++);
+    }
+    sql += " WHERE id = ?" + to_string(paramIdx);
+
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, newStatus.c_str(), -1, SQLITE_TRANSIENT);
-    if (newNode != -1) {
-        sqlite3_bind_int(st, 2, newNode);
-        sqlite3_bind_int(st, 3, ambId);
-    } else {
-        sqlite3_bind_int(st, 2, ambId);
-    }
+    int bindIdx = 2;
+    if (newNode != -1) sqlite3_bind_int(st, bindIdx++, newNode);
+    if (assignedCall > 0) sqlite3_bind_int(st, bindIdx++, assignedCall);
+    sqlite3_bind_int(st, bindIdx, ambId);
+
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);
     return rc == SQLITE_DONE && sqlite3_changes(db) > 0;
@@ -343,7 +375,7 @@ bool updateAmbulanceStatus(int ambId, const string& newStatus, int newNode = -1)
 
 int insertAmbulance(const string& callsign, int node, const string& type) {
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, "INSERT INTO ambulances (callsign, current_node, status, type) VALUES (?1, ?2, 'available', ?3)", -1, &st, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, "INSERT INTO ambulances (callsign, current_node, status, assigned_call_id, type) VALUES (?1, ?2, 'idle', NULL, ?3)", -1, &st, nullptr) != SQLITE_OK) {
         return -1;
     }
     sqlite3_bind_text(st, 1, callsign.c_str(), -1, SQLITE_TRANSIENT);
@@ -558,9 +590,61 @@ vector<int> buildPath(const unordered_map<int, int>& parent, int dest) {
     return path;
 }
 
-// ---------- A* Search ----------
+// ---------- A* Search Algorithms ----------
 bool useAStar = true;
 
+// Point-to-Point A* Search between two arbitrary nodes
+bool aStarPointToPoint(const Graph& g, int src, int dest, int& bestTime, vector<int>& path, int& expanded) {
+    expanded = 0;
+    if (!g.adj.count(src) || !g.adj.count(dest)) return false;
+    if (src == dest) {
+        bestTime = 0;
+        path = {src};
+        return true;
+    }
+
+    auto h = [&](int n) {
+        return g.euclid(n, dest) * g.aStarScale;
+    };
+
+    unordered_map<int, int> dist, parent;
+    for (const auto& p : g.adj) {
+        dist[p.first] = INF;
+        parent[p.first] = -1;
+    }
+    unordered_set<int> closed;
+    priority_queue<pair<double, int>, vector<pair<double, int>>, greater<pair<double, int>>> open;
+
+    dist[src] = 0;
+    open.push({h(src), src});
+
+    while (!open.empty()) {
+        int u = open.top().second;
+        open.pop();
+        if (closed.count(u)) continue;
+        closed.insert(u);
+        expanded++;
+
+        if (u == dest) {
+            bestTime = dist[u];
+            path = buildPath(parent, u);
+            return true;
+        }
+
+        for (const auto& e : g.adj.at(u)) {
+            int v = e.first, w = e.second;
+            if (closed.count(v)) continue;
+            if (dist[u] + w < dist[v]) {
+                dist[v] = dist[u] + w;
+                parent[v] = u;
+                open.push({dist[v] + h(v), v});
+            }
+        }
+    }
+    return false;
+}
+
+// Multi-Target A* Search from src to closest hospital
 bool aStarNearestHospital(const Graph& g, int src, int& bestHosp, int& bestTime, vector<int>& path, int& expanded) {
     expanded = 0;
     if (!g.adj.count(src) || g.hospitals.empty()) return false;
@@ -633,25 +717,6 @@ bool nearestHospital(const Graph& g, int src, int& bestHosp, int& bestTime, vect
     return true;
 }
 
-// Find closest available ambulance in fleet using graph shortest path
-int findNearestAvailableAmbulance(const Graph& g, int incidentNode, string& outCallsign, int& outDist) {
-    vector<Ambulance> fleet = loadAmbulancesFromDB();
-    int bestAmbId = -1;
-    outDist = INF;
-
-    unordered_map<int, int> dist, parent;
-    bellmanFord(g, incidentNode, dist, parent);
-
-    for (const auto& a : fleet) {
-        if (a.status == "available" && dist.count(a.currentNode) && dist[a.currentNode] < outDist) {
-            outDist = dist[a.currentNode];
-            bestAmbId = a.id;
-            outCallsign = a.callsign;
-        }
-    }
-    return bestAmbId;
-}
-
 void printRoute(const vector<int>& path, int time) {
     cout << "Route: " << pathToString(path) << "\nTravel time: " << time << " min\n";
 }
@@ -682,7 +747,7 @@ void generateAndSaveAlternativeRoutes(Graph g, int callId, int src) {
     }
 }
 
-// ---------- 5.4 Adaptive Rerouting ----------
+// ---------- 5.4 Dispatch Coordinator & Adaptive Rerouting ----------
 struct ActiveRoute {
     bool valid = false;
     int callId = -1;
@@ -693,6 +758,144 @@ struct ActiveRoute {
     int assignedAmbId = -1;
     string assignedAmbCallsign = "";
 };
+
+struct DispatchResult {
+    bool success = false;
+    int ambulanceId = -1;
+    string ambulanceCallsign = "";
+    int ambulanceStartNode = -1;
+    int callId = -1;
+    string callerName = "";
+    int patientNode = -1;
+    int severity = 0;
+    int hospitalNode = -1;
+    int etaToPatient = INF;
+    int etaPatientToHosp = INF;
+    int totalMissionTime = INF;
+    vector<int> pathAmbToPatient;
+    vector<int> pathPatientToHosp;
+    vector<int> fullCompositeRoute;
+};
+
+// Dispatch Coordinator: evaluates multiple idle ambulances using A* and assigns the optimal unit
+DispatchResult dispatchCoordinator(const Graph& g, const Call& c) {
+    DispatchResult res;
+    res.callId = c.id;
+    res.callerName = c.name;
+    res.patientNode = c.node;
+    res.severity = c.severity;
+
+    vector<Ambulance> fleet = loadAmbulancesFromDB();
+    vector<Ambulance> idleUnits;
+    for (const auto& a : fleet) {
+        if (a.status == "idle" || a.status == "available") {
+            idleUnits.push_back(a);
+        }
+    }
+
+    if (idleUnits.empty()) {
+        cout << "\n[Dispatch Coordinator] ⚠️ NO IDLE AMBULANCES available in fleet!\n"
+             << "All fleet units are currently on active missions or returning.\n";
+        return res;
+    }
+
+    cout << "\n=================================================================\n";
+    cout << "🚑 [DISPATCH COORDINATOR: A* MULTI-FLEET ALLOCATION]\n";
+    cout << "Emergency Incident: Call #" << c.id << " (" << c.name << ")\n";
+    cout << "Location: Node " << c.node << " | Triage Severity: " << c.severity << "/10\n";
+    cout << "Evaluating " << idleUnits.size() << " idle fleet unit(s) using A* search...\n";
+    cout << "-----------------------------------------------------------------\n";
+
+    int bestAmbIdx = -1;
+    int bestEta = INF;
+    vector<int> bestAmbPath;
+    int totalAStarNodesExpanded = 0;
+
+    for (size_t i = 0; i < idleUnits.size(); i++) {
+        int eta = INF;
+        vector<int> p;
+        int expanded = 0;
+        bool reachable = aStarPointToPoint(g, idleUnits[i].currentNode, c.node, eta, p, expanded);
+        totalAStarNodesExpanded += expanded;
+
+        if (reachable) {
+            cout << "  Candidate [" << idleUnits[i].callsign << "] (Node " << idleUnits[i].currentNode
+                 << ", " << idleUnits[i].type << ") -> Path: " << pathToString(p)
+                 << " | ETA: " << eta << " min (A* expanded: " << expanded << " nodes)\n";
+
+            bool selectThis = false;
+            if (eta < bestEta) {
+                selectThis = true;
+            } else if (eta == bestEta && bestAmbIdx != -1) {
+                // Critical patient (severity >= 8): prioritize Advanced Life Support (ALS) units
+                if (c.severity >= 8 && idleUnits[i].type == "ALS" && idleUnits[bestAmbIdx].type != "ALS") {
+                    selectThis = true;
+                }
+            }
+
+            if (selectThis) {
+                bestEta = eta;
+                bestAmbIdx = (int)i;
+                bestAmbPath = p;
+            }
+        } else {
+            cout << "  Candidate [" << idleUnits[i].callsign << "] (Node " << idleUnits[i].currentNode
+                 << ") -> UNREACHABLE due to road closures\n";
+        }
+    }
+
+    if (bestAmbIdx == -1) {
+        cout << "[Coordinator] Patient node " << c.node << " cannot be reached by any idle ambulance.\n";
+        return res;
+    }
+
+    // Evaluate optimal hospital destination from patient node using A*
+    int destHosp = -1, hospEta = INF;
+    vector<int> pathToHosp;
+    int hospExpanded = 0;
+    if (!aStarNearestHospital(g, c.node, destHosp, hospEta, pathToHosp, hospExpanded)) {
+        cout << "[Coordinator] No hospital reachable from patient node " << c.node << "!\n";
+        return res;
+    }
+    totalAStarNodesExpanded += hospExpanded;
+
+    // Build the composite continuous mission route: Ambulance Base -> Patient -> Hospital
+    vector<int> fullRoute = bestAmbPath;
+    for (size_t j = 1; j < pathToHosp.size(); j++) {
+        fullRoute.push_back(pathToHosp[j]);
+    }
+
+    res.success = true;
+    res.ambulanceId = idleUnits[bestAmbIdx].id;
+    res.ambulanceCallsign = idleUnits[bestAmbIdx].callsign;
+    res.ambulanceStartNode = idleUnits[bestAmbIdx].currentNode;
+    res.hospitalNode = destHosp;
+    res.etaToPatient = bestEta;
+    res.etaPatientToHosp = hospEta;
+    res.totalMissionTime = bestEta + hospEta;
+    res.pathAmbToPatient = bestAmbPath;
+    res.pathPatientToHosp = pathToHosp;
+    res.fullCompositeRoute = fullRoute;
+
+    // Persist Allocation to SQLite
+    updateAmbulanceStatus(res.ambulanceId, "dispatched", idleUnits[bestAmbIdx].currentNode, c.id);
+    markDispatched(c.id);
+
+    // Save full multi-dispatch route
+    saveRouteToDB(c.id, res.ambulanceStartNode, destHosp, fullRoute, res.totalMissionTime, "MultiDispatch_Primary");
+
+    cout << "-----------------------------------------------------------------\n";
+    cout << "🎯 ALLOCATION OPTIMAL: Unit #" << res.ambulanceId << " [" << res.ambulanceCallsign << "]\n";
+    cout << "  Phase 1 (Unit ➔ Patient): Node " << res.ambulanceStartNode << " ➔ " << c.node
+         << " (" << res.etaToPatient << " min) via " << pathToString(bestAmbPath) << "\n";
+    cout << "  Phase 2 (Patient ➔ Hospital): Node " << c.node << " ➔ Hospital " << destHosp
+         << " (" << res.etaPatientToHosp << " min) via " << pathToString(pathToHosp) << "\n";
+    cout << "  Full Mission Path: " << pathToString(fullRoute) << " [Total: " << res.totalMissionTime << " min]\n";
+    cout << "  A* Search Efficiency: " << totalAStarNodesExpanded << " total graph nodes expanded across fleet evaluation\n";
+    cout << "=================================================================\n";
+
+    return res;
+}
 
 void refreshActiveRoute(const Graph& g, ActiveRoute& r, const string& reason = "map_change") {
     if (!r.valid) return;
@@ -783,7 +986,7 @@ int main(int argc, char* argv[]) {
     while (true) {
         cout << "\n===== RescuED: Adaptive Emergency Dispatch =====\n"
              << "1. Add emergency call\n"
-             << "2. Dispatch next call (assigns ambulance & calculates routes)\n"
+             << "2. Dispatch next call (A* Multi-Fleet Allocation & Routing)\n"
              << "3. Block a road\n"
              << "4. Unblock a road\n"
              << "5. Show map, pending calls & ambulance fleet\n"
@@ -818,46 +1021,27 @@ int main(int argc, char* argv[]) {
 
         } else if (choice == 2) {
             if (pq.empty()) {
-                cout << "No pending calls.\n";
+                cout << "No pending calls in queue.\n";
                 continue;
             }
             Call c = pq.top();
             pq.pop();
-            cout << "Dispatching highest priority: Call #" << c.id << " " << c.name
-                 << " (severity " << c.severity << ")\n";
-            int hosp, t;
-            vector<int> path;
-            if (nearestHospital(g, c.node, hosp, t, path)) {
-                cout << "Nearest hospital: " << hosp << "\n";
-                printRoute(path, t);
-                markDispatched(c.id);
 
+            DispatchResult res = dispatchCoordinator(g, c);
+            if (res.success) {
                 active.valid = true;
-                active.callId = c.id;
-                active.currentPos = c.node;
-                active.destHosp = hosp;
-                active.path = path;
-                active.time = t;
+                active.callId = res.callId;
+                active.currentPos = res.patientNode;
+                active.destHosp = res.hospitalNode;
+                active.path = res.pathPatientToHosp;
+                active.time = res.etaPatientToHosp;
+                active.assignedAmbId = res.ambulanceId;
+                active.assignedAmbCallsign = res.ambulanceCallsign;
 
-                // Assign nearest available ambulance from fleet
-                string ambName;
-                int ambEta = INF;
-                int ambId = findNearestAvailableAmbulance(g, c.node, ambName, ambEta);
-                if (ambId != -1) {
-                    cout << "🚑 [FLEET DISPATCH] Unit Assigned: " << ambName << " (ID #" << ambId
-                         << ") -> Patient ETA: " << ambEta << " min\n";
-                    updateAmbulanceStatus(ambId, "dispatched", c.node);
-                    active.assignedAmbId = ambId;
-                    active.assignedAmbCallsign = ambName;
-                } else {
-                    cout << "⚠️ [FLEET NOTICE] No available ambulance in fleet. Backup volunteer unit responding.\n";
-                    active.assignedAmbId = -1;
-                    active.assignedAmbCallsign = "Volunteer_Unit";
-                }
-
+                // Also calculate backup alternative routes from patient to hospitals
                 generateAndSaveAlternativeRoutes(g, c.id, c.node);
             } else {
-                cout << "No hospital reachable from node " << c.node << ". Call kept in queue.\n";
+                cout << "Dispatch failed or no unit could reach patient. Call returned to queue.\n";
                 pq.push(c);
             }
 
@@ -953,7 +1137,8 @@ int main(int argc, char* argv[]) {
             cout << "\n--- Ambulance Fleet Management (SQL Table: ambulances) ---\n"
                  << "1. View all fleet units\n"
                  << "2. Add new ambulance unit\n"
-                 << "3. Change ambulance status (available / dispatched / maintenance)\n";
+                 << "3. Change ambulance status (idle / dispatched / returning)\n"
+                 << "4. Release / complete mission (set returning or idle at destination)\n";
             int subChoice = readInt("Choice: ");
             if (subChoice == 1) {
                 showAmbulancesFromDB();
@@ -970,12 +1155,24 @@ int main(int argc, char* argv[]) {
                 else cout << "Failed to add ambulance.\n";
             } else if (subChoice == 3) {
                 int ambId = readInt("Enter ambulance ID: ");
-                string newStatus = readLine("Enter new status (available / dispatched / maintenance): ");
+                string newStatus = readLine("Enter new status (idle / dispatched / returning): ");
                 int atNode = readInt("Enter new current node (-1 to keep unchanged): ");
-                if (updateAmbulanceStatus(ambId, newStatus, atNode)) {
+                int assignedCall = readInt("Enter assigned call ID (0 for none, -2 to keep unchanged): ");
+                if (updateAmbulanceStatus(ambId, newStatus, atNode, assignedCall)) {
                     cout << "Ambulance #" << ambId << " updated to " << newStatus << ".\n";
                 } else {
                     cout << "Failed to update ambulance #" << ambId << ".\n";
+                }
+            } else if (subChoice == 4) {
+                int ambId = readInt("Enter ambulance ID to release: ");
+                int atNode = readInt("Enter destination hospital node reached: ");
+                string retStatus = readLine("Set status to 'idle' or 'returning' (default 'idle'): ");
+                if (retStatus != "returning") retStatus = "idle";
+                if (updateAmbulanceStatus(ambId, retStatus, atNode, 0)) {
+                    cout << "Ambulance #" << ambId << " mission completed! Unit stationed at Node " 
+                         << atNode << " as '" << retStatus << "'.\n";
+                } else {
+                    cout << "Failed to release ambulance #" << ambId << ".\n";
                 }
             } else {
                 cout << "Invalid choice.\n";

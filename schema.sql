@@ -43,17 +43,20 @@ CREATE TABLE saved_routes (
     hospital_node INTEGER,
     path_str TEXT,
     total_time INTEGER,
-    route_type TEXT
+    route_type TEXT,
+    FOREIGN KEY (call_id) REFERENCES calls(id)
 );
 
--- 5. Ambulances Table (Fleet Units for Emergency Dispatch)
+-- 5. Ambulances Table (Fleet Units for Emergency Multi-Dispatch)
 CREATE TABLE ambulances (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     callsign TEXT NOT NULL,
     current_node INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'available', -- 'available', 'dispatched', 'maintenance'
-    type TEXT NOT NULL DEFAULT 'ALS',         -- 'ALS' (Advanced Life Support) or 'BLS' (Basic Life Support)
-    FOREIGN KEY (current_node) REFERENCES nodes(id)
+    status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle', 'dispatched', 'returning')),
+    assigned_call_id INTEGER DEFAULT NULL,
+    type TEXT NOT NULL DEFAULT 'ALS', -- 'ALS' (Advanced Life Support) or 'BLS' (Basic Life Support)
+    FOREIGN KEY (current_node) REFERENCES nodes(id),
+    FOREIGN KEY (assigned_call_id) REFERENCES calls(id)
 );
 
 -- ============================================================
@@ -114,15 +117,15 @@ INSERT INTO roads (u, v, travel_time, is_blocked) VALUES
 (13, 16, 2, 0),
 (14, 16, 4, 0);
 
--- Sample Ambulance Fleet Units
-INSERT INTO ambulances (callsign, current_node, status, type) VALUES
-('EMS-101 (Alpha)', 8, 'available', 'ALS'),
-('EMS-102 (Bravo)', 10, 'available', 'BLS'),
-('EMS-103 (Charlie)', 13, 'available', 'ALS'),
-('EMS-104 (Delta)', 5, 'available', 'ALS'),
-('EMS-105 (Echo)', 2, 'available', 'BLS');
+-- Sample Ambulance Fleet Units (Stationed across Hospitals and Key Junctions)
+INSERT INTO ambulances (callsign, current_node, status, assigned_call_id, type) VALUES
+('EMS-101 (Alpha)', 8, 'idle', NULL, 'ALS'),
+('EMS-102 (Bravo)', 10, 'idle', NULL, 'BLS'),
+('EMS-103 (Charlie)', 13, 'idle', NULL, 'ALS'),
+('EMS-104 (Delta)', 5, 'idle', NULL, 'ALS'),
+('EMS-105 (Echo)', 2, 'idle', NULL, 'BLS');
 
--- Sample Emergency Calls
+-- Sample Emergency Calls (Prioritized by Severity)
 INSERT INTO calls (caller, node, severity, status) VALUES
 ('Rohan_Accident', 1, 9, 'pending'),
 ('Priya_Cardiac',  2, 10, 'pending'),
